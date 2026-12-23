@@ -1,54 +1,38 @@
 FROM python:3.12-slim-bookworm
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y \
-    curl \
-    postgresql-client \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
-    openssl \
-    && update-ca-certificates \
+    curl \
+    libpq5 \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.5.11 /uv /bin/uv
 
+# Install dependencies first for effective layer caching.
 COPY requirements.txt .
-RUN uv pip install -r requirements.txt --system
+RUN uv pip install --system --no-cache -r requirements.txt
 
-COPY . .
+# Copy backend source.
+COPY manage.py .
+COPY movie_api ./movie_api
+COPY movies ./movies
 
-# Create non-root user
-RUN adduser --disabled-password --gecos "" appuser
+# Run as a non-root user for security.
+RUN adduser --disabled-password --gecos "" appuser \
+    && mkdir -p /app/media /app/staticfiles \
+    && chown -R appuser:appuser /app
+
 USER appuser
 
 EXPOSE 8000
 
-CMD ["gunicorn", "movie_api.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD curl -fsS http://localhost:8000/api/health/ || exit 1
 
-
-# FROM python:3.13-bullseye
-# WORKDIR /app
-
-# # Install system packages
-# RUN apt-get update && apt-get install -y \
-#     curl \
-#     postgresql-client \
-#     ca-certificates \
-#     openssl \
-#     && update-ca-certificates \
-#     && rm -rf /var/lib/apt/lists/*
-
-# # Install Python dependencies
-# COPY requirements.txt .
-# RUN pip install --upgrade pip
-# RUN pip install -r requirements.txt
-
-# # Copy project files
-# COPY . .
-
-# EXPOSE 8000
-
-# CMD ["gunicorn", "movie_api.wsgi:application", "--bind", "0.0.0.0:8000"]
+CMD ["gunicorn", "movie_api.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--timeout", "60"]

@@ -1,266 +1,359 @@
-
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
-import './App.css';
-import SidebarFilters from './components/SidebarFilters';
+import Navbar from './components/Navbar';
+import HeroBanner from './components/HeroBanner';
+import FilterPanel from './components/FilterPanel';
 import MovieGrid from './components/MovieGrid';
-import LoadingSpinner from './components/LoadingSpinner';
+import MovieModal from './components/MovieModal';
+import SkeletonGrid from './components/SkeletonGrid';
+import EmptyState from './components/EmptyState';
 import ErrorMessage from './components/ErrorMessage';
 import Pagination from './components/Pagination';
+import {
+  FALLBACK_GENRES,
+  SORT_OPTIONS,
+  formatNumber,
+  getLanguageLabel,
+} from './utils/movieHelpers';
+import './App.css';
 
+const API_BASE_URL = (process.env.REACT_APP_API_BASE_URL || 'http://localhost:8000').replace(
+  /\/+$/,
+  ''
+);
+const PAGE_SIZE = 20;
 
-// Genre ID to name mapping (TMDB standard)
-const GENRE_ID_MAP = {
-  28: 'Action',
-  12: 'Adventure',
-  16: 'Animation',
-  35: 'Comedy',
-  80: 'Crime',
-  99: 'Documentary',
-  18: 'Drama',
-  10751: 'Family',
-  14: 'Fantasy',
-  36: 'History',
-  27: 'Horror',
-  10402: 'Music',
-  9648: 'Mystery',
-  10749: 'Romance',
-  878: 'Science Fiction',
-  10770: 'TV Movie',
-  53: 'Thriller',
-  10752: 'War',
-  37: 'Western',
-  10762: 'Kids',
-  10763: 'News',
-  10764: 'Reality',
-  10765: 'Sci-Fi & Fantasy',
-  10766: 'Soap',
-  10767: 'Talk',
-  10768: 'War & Politics',
-  10759: 'Action & Adventure',
-  10769: 'Foreign',
-  10753: 'Adult',
+const DEFAULT_FILTERS = {
+  q: '',
+  language: '',
+  genreIds: [],
+  min_rating: '',
+  release_year: '',
+  sort: 'popularity',
 };
-
-const API_BASE_URL = process.env.REACT_APP_API_BASE_URL;
-
-const PAGE_SIZE = 12;
 
 function App() {
   const [movies, setMovies] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const [warning, setWarning] = useState(null);
-  const [filters, setFilters] = useState({
-    q: '',
-    language: 'en',
-    genres: [],
-    min_rating: '',
-    release_year: ''
-  });
-  const [genresList, setGenresList] = useState([]);
-  const [genreNameToId, setGenreNameToId] = useState({});
+  const [featuredMovies, setFeaturedMovies] = useState([]);
+  const [genres, setGenres] = useState(FALLBACK_GENRES);
+  const [filters, setFilters] = useState(DEFAULT_FILTERS);
+  const [searchInput, setSearchInput] = useState('');
   const [page, setPage] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
-  const [isSidebarVisible, setIsSidebarVisible] = useState(window && window.innerWidth > 800);
+  const [totalPages, setTotalPages] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [selectedMovie, setSelectedMovie] = useState(null);
+  const [isFilterOpen, setIsFilterOpen] = useState(false);
 
+  const resultsRef = useRef(null);
+  const abortRef = useRef(null);
 
-
+  // Fetch full genre list once so filter chips stay complete across queries.
   useEffect(() => {
-    const handleResize = () => {
-      if (window.innerWidth > 800) {
-        setIsSidebarVisible(true);
-      } else {
-        setIsSidebarVisible(false);
-      }
+    let active = true;
+    axios
+      .get(`${API_BASE_URL}/api/genres/`, { timeout: 8000 })
+      .then((res) => {
+        const list = res.data?.genres;
+        if (active && Array.isArray(list) && list.length > 0) {
+          setGenres(list);
+        }
+      })
+      .catch(() => {
+        // Silently keep built-in TMDB genre fallback list.
+      });
+    return () => {
+      active = false;
     };
-
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  const fetchMovies = useCallback(async (params = {}, pageNum = 1) => {
+  // Debounce navbar search input before triggering API request.
+  useEffect(() => {
+    const trimmed = searchInput.trim();
+    if (trimmed === filters.q) return undefined;
+    const timer = setTimeout(() => {
+      setFilters((prev) => ({ ...prev, q: trimmed }));
+      setPage(1);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [searchInput, filters.q]);
+
+  const fetchMovies = useCallback(async (activeFilters, pageNum) => {
+    if (abortRef.current) {
+      abortRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setLoading(true);
     setError(null);
-    setWarning(null);
+
     try {
-      const requestParams = { ...params, page: pageNum, limit: PAGE_SIZE };
-      const response = await axios.get(`${API_BASE_URL}/api/search/`, { params: requestParams, timeout: 10000 });
-      const all = (response && response.data && response.data.movies) ? response.data.movies : [];
-      const returnedCount = response.data.returned_count || all.length;
-      const total = response.data.total_count || all.length;
+      const params = {
+        page: pageNum,
+        limit: PAGE_SIZE,
+        sort: activeFilters.sort || 'popularity',
+      };
+      if (activeFilters.q) params.q = activeFilters.q;
+      if (activeFilters.language) params.language = activeFilters.language;
+      if (activeFilters.genreIds.length > 0) {
+        params.genre = activeFilters.genreIds.join(',');
+      }
+      if (activeFilters.min_rating) params.min_rating = activeFilters.min_rating;
+      if (activeFilters.release_year) params.release_year = activeFilters.release_year;
+
+      const response = await axios.get(`${API_BASE_URL}/api/search/`, {
+        params,
+        timeout: 12000,
+        signal: controller.signal,
+      });
+
+      const data = response.data || {};
+      const list = Array.isArray(data.movies) ? data.movies : [];
+      const total = Number(data.total_count ?? list.length);
+      const computedPages = Number(
+        data.total_pages ?? Math.max(1, Math.ceil(total / PAGE_SIZE))
+      );
+
+      setMovies(list);
       setTotalCount(total);
+      setTotalPages(Math.max(1, computedPages));
 
-      if (returnedCount < total) {
-        setWarning(`Showing ${returnedCount} of ${total} results. Use more specific filters to narrow down results.`);
+      const isDefaultBrowse =
+        !activeFilters.q &&
+        !activeFilters.language &&
+        activeFilters.genreIds.length === 0 &&
+        !activeFilters.min_rating &&
+        !activeFilters.release_year &&
+        pageNum === 1;
+
+      if (isDefaultBrowse && list.length > 0) {
+        setFeaturedMovies(list.slice(0, 5));
       }
-
-
-      // Build genre name set from all movies, mapping IDs to names if needed
-      const gMap = new Map();
-      all.forEach(m => {
-        if (m.genres) {
-          m.genres.forEach(g => {
-            // g can be {name, genre_id}, a number, or a string
-            let name = null;
-            if (typeof g === 'object' && g.name) name = g.name;
-            else if (typeof g === 'object' && g.genre_id && GENRE_ID_MAP[g.genre_id]) name = GENRE_ID_MAP[g.genre_id];
-            else if (typeof g === 'number' && GENRE_ID_MAP[g]) name = GENRE_ID_MAP[g];
-            else if (typeof g === 'string' && GENRE_ID_MAP[parseInt(g)]) name = GENRE_ID_MAP[parseInt(g)];
-            if (name) gMap.set(name, true);
-          });
-        }
-      });
-      const extracted = Array.from(gMap.keys()).sort();
-      // Build nameToId for filtering
-      const nameToId = {};
-      all.forEach(m => {
-        if (m.genres) {
-          m.genres.forEach(g => {
-            let name = null, id = null;
-            if (typeof g === 'object' && g.name && g.genre_id) { name = g.name; id = g.genre_id; }
-            else if (typeof g === 'object' && g.genre_id && GENRE_ID_MAP[g.genre_id]) { name = GENRE_ID_MAP[g.genre_id]; id = g.genre_id; }
-            else if (typeof g === 'number' && GENRE_ID_MAP[g]) { name = GENRE_ID_MAP[g]; id = g; }
-            else if (typeof g === 'string' && GENRE_ID_MAP[parseInt(g)]) { name = GENRE_ID_MAP[parseInt(g)]; id = parseInt(g); }
-            if (name && id) nameToId[name] = id;
-          });
-        }
-      });
-
-      // Only update genreNameToId if changed
-      setGenreNameToId(prev => {
-        const prevKeys = Object.keys(prev);
-        const newKeys = Object.keys(nameToId);
-        if (prevKeys.length !== newKeys.length || !prevKeys.every(k => prev[k] === nameToId[k])) {
-          return nameToId;
-        }
-        return prev;
-      });
-
-      // Only update genresList if changed
-      setGenresList(prev => {
-        const newList = extracted.length ? extracted : [
-          'Action','Adventure','Animation','Comedy','Crime','Documentary','Drama','Family','Fantasy','Horror','Music','Mystery','Romance','Science Fiction','Thriller'
-        ];
-        if (prev.length !== newList.length || !prev.every((v, i) => v === newList[i])) {
-          return newList;
-        }
-        return prev;
-      });
-
-      const sorted = all.sort((a,b) => (b.popularity || 0) - (a.popularity || 0) || (new Date(b.release_date || 0) - new Date(a.release_date || 0)));
-      setMovies(sorted);
     } catch (err) {
-      if (err.response?.status === 401) {
-        setError('Session expired. Please refresh the page.');
-      } else if (err.message === 'Network Error') {
-        setError('Network Error: could not reach API. Check server.');
-      } else if (err.code === 'ECONNABORTED') {
-        setError('Request timed out.');
-      } else if (err.response) {
-        const apiError = err.response.data;
-        setError(apiError?.detail || apiError?.non_field_errors?.[0] || `API Error: ${err.response.status}`);
-      } else {
-        setError(err.message || 'Failed to fetch movies');
+      if (axios.isCancel(err) || err.code === 'ERR_CANCELED') {
+        return;
       }
-      setWarning(null);
+      if (err.code === 'ECONNABORTED') {
+        setError('Request timed out while contacting the API. Please try again.');
+      } else if (err.message === 'Network Error') {
+        setError(
+          `Cannot reach the backend API at ${API_BASE_URL}. Make sure Django is running and CORS is enabled.`
+        );
+      } else if (err.response) {
+        setError(
+          err.response.data?.detail || `Server responded with status ${err.response.status}.`
+        );
+      } else {
+        setError(err.message || 'An unexpected error occurred.');
+      }
       setMovies([]);
+      setTotalCount(0);
+      setTotalPages(1);
     } finally {
-      setLoading(false);
+      if (abortRef.current === controller) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    const params = {};
-    if (filters.q) params.q = filters.q;
-    if (filters.language) params.language = filters.language;
-    if (filters.min_rating) params.min_rating = filters.min_rating;
-    if (filters.release_year) params.release_year = filters.release_year;
+    fetchMovies(filters, page);
+    return () => {
+      if (abortRef.current) {
+        abortRef.current.abort();
+      }
+    };
+  }, [fetchMovies, filters, page]);
 
-    if (filters.genres && filters.genres.length) {
-      const ids = filters.genres.map(name => genreNameToId[name]).filter(Boolean);
-      if (ids.length) params.genre = ids.join(',');
-    }
-    fetchMovies(params, page);
-  }, [fetchMovies, page, filters, genreNameToId]);
-
-  const onSearch = (newFilters) => {
-    const merged = { ...filters, ...newFilters };
-    setFilters(merged);
+  const handleFilterChange = (patch) => {
+    setFilters((prev) => ({ ...prev, ...patch }));
     setPage(1);
-    if (window.innerWidth <= 800) {
-      setIsSidebarVisible(false);
+  };
+
+  const handleReset = () => {
+    setSearchInput('');
+    setFilters(DEFAULT_FILTERS);
+    setPage(1);
+    setIsFilterOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handlePageChange = (nextPage) => {
+    setPage(nextPage);
+    if (resultsRef.current) {
+      const y = resultsRef.current.getBoundingClientRect().top + window.scrollY - 90;
+      window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
     }
   };
 
-  const onReset = () => {
-    setFilters({ q: '', language: 'en', genres: [], min_rating: '', release_year: '' });
-    setPage(1);
-    fetchMovies();
-    if (window.innerWidth <= 800) {
-      setIsSidebarVisible(false);
+  const activeFilterChips = useMemo(() => {
+    const chips = [];
+    if (filters.q) {
+      chips.push({
+        key: 'q',
+        label: `Search: "${filters.q}"`,
+        onRemove: () => {
+          setSearchInput('');
+          handleFilterChange({ q: '' });
+        },
+      });
     }
-  };
+    if (filters.language) {
+      chips.push({
+        key: 'language',
+        label: `Language: ${getLanguageLabel(filters.language)}`,
+        onRemove: () => handleFilterChange({ language: '' }),
+      });
+    }
+    if (filters.release_year) {
+      chips.push({
+        key: 'release_year',
+        label: `Year: ${filters.release_year}`,
+        onRemove: () => handleFilterChange({ release_year: '' }),
+      });
+    }
+    if (filters.min_rating) {
+      chips.push({
+        key: 'min_rating',
+        label: `Rating: ${filters.min_rating}+`,
+        onRemove: () => handleFilterChange({ min_rating: '' }),
+      });
+    }
+    filters.genreIds.forEach((gid) => {
+      const match = genres.find((g) => g.genre_id === gid);
+      chips.push({
+        key: `genre-${gid}`,
+        label: match ? match.name : `Genre ${gid}`,
+        onRemove: () =>
+          handleFilterChange({
+            genreIds: filters.genreIds.filter((id) => id !== gid),
+          }),
+      });
+    });
+    return chips;
+  }, [filters, genres]);
 
-  const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
+  const showHero =
+    !filters.q &&
+    !filters.language &&
+    filters.genreIds.length === 0 &&
+    !filters.min_rating &&
+    !filters.release_year &&
+    page === 1 &&
+    featuredMovies.length > 0;
+
+  const currentSortLabel =
+    SORT_OPTIONS.find((opt) => opt.value === filters.sort)?.label || 'Most Popular';
 
   return (
-    <div className="app clean">
-      <header className="app-header clean-header">
-        <div className="brand">
-          <h1>Movie Search</h1>
-          <p>Discover popular and latest movies</p>
-        </div>
-      </header>
+    <div className="app-shell">
+      <Navbar
+        query={searchInput}
+        onQueryChange={setSearchInput}
+        onResetHome={handleReset}
+        activeFilterCount={activeFilterChips.length}
+        onToggleFilters={() => setIsFilterOpen((prev) => !prev)}
+      />
 
-      <main className="app-main clean-main">
-        {/* Removed sidebar toggle button as per requirements */}
-        <aside className={`sidebar ${isSidebarVisible ? '' : 'hidden'}`}>
-          <SidebarFilters
-            onSearch={onSearch}
-            onReset={onReset}
-            initialFilters={filters}
-            genres={genresList}
-          />
-        </aside>
+      {showHero ? (
+        <HeroBanner movies={featuredMovies} onSelectMovie={setSelectedMovie} />
+      ) : (
+        <div className="navbar-spacer" />
+      )}
 
-        <section className="content">
+      <main className="main-container" ref={resultsRef}>
+        <FilterPanel
+          filters={filters}
+          genres={genres}
+          onFilterChange={handleFilterChange}
+          onReset={handleReset}
+          isOpen={isFilterOpen}
+          onClose={() => setIsFilterOpen(false)}
+        />
+
+        <section className="results-section">
+          <div className="results-toolbar">
+            <div>
+              <h2 className="results-title">
+                {filters.q ? `Results for "${filters.q}"` : 'Explore Movies'}
+              </h2>
+              {!loading && !error && (
+                <p className="results-subtitle">
+                  {totalCount === 0
+                    ? '0 titles matched your criteria'
+                    : `Showing ${movies.length} of ${formatNumber(totalCount)} titles · Page ${page} of ${totalPages} · ${currentSortLabel}`}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {activeFilterChips.length > 0 && (
+            <div className="active-filters" aria-label="Active filters">
+              {activeFilterChips.map((chip) => (
+                <button
+                  key={chip.key}
+                  type="button"
+                  className="active-chip"
+                  onClick={chip.onRemove}
+                  aria-label={`Remove filter ${chip.label}`}
+                >
+                  {chip.label}
+                  <span>×</span>
+                </button>
+              ))}
+              <button
+                type="button"
+                className="active-chip active-chip--clear"
+                onClick={handleReset}
+              >
+                Clear All
+              </button>
+            </div>
+          )}
+
           {loading ? (
-            <LoadingSpinner />
+            <SkeletonGrid count={12} />
           ) : error ? (
-            <ErrorMessage message={error} />
+            <ErrorMessage
+              message={error}
+              onRetry={() => fetchMovies(filters, page)}
+            />
+          ) : movies.length === 0 ? (
+            <EmptyState
+              title={
+                totalCount > 0 ? 'No movies on this page' : 'No movies matched your search'
+              }
+              description={
+                totalCount > 0
+                  ? 'You may have navigated past the available pages. Return to page 1 or refine your filters.'
+                  : undefined
+              }
+              onReset={handleReset}
+            />
           ) : (
             <>
-              {warning && (
-                <div className="warning-banner" style={{background:'#fff4e5',padding:'8px',borderRadius:'6px',marginBottom:'12px',color:'#8a6d3b',textAlign:'center'}}>{warning}</div>
-              )}
-
-              {movies.length === 0 && totalCount > 0 && (
-                <div className="info-banner" style={{background:'#eef6ff',padding:'8px',borderRadius:'6px',marginBottom:'12px',color:'#1b4f8f',textAlign:'center'}}>
-                  No movies on this page — this usually means you've navigated past available results. Try a lower page number or refine your filters.
-                </div>
-              )}
-
-              <div className="results-header">
-                <p>Showing {movies.length} of {totalCount} movies</p>
-              </div>
-
-              <MovieGrid movies={movies} />
-
+              <MovieGrid movies={movies} onSelectMovie={setSelectedMovie} />
               <Pagination
                 page={page}
                 totalPages={totalPages}
-                onChange={(p) => setPage(p)}
+                onChange={handlePageChange}
               />
             </>
           )}
         </section>
       </main>
 
-      {/* Footer removed as per requirements */}
+      <footer className="app-footer">
+        <p>
+          <strong>CineVault</strong> · Built with Django REST Framework, PostgreSQL, Celery, Redis &amp; React
+        </p>
+      </footer>
+
+      <MovieModal movie={selectedMovie} onClose={() => setSelectedMovie(null)} />
     </div>
   );
 }
 
 export default App;
-

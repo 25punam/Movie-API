@@ -2,96 +2,67 @@ import React from 'react';
 import './Pagination.css';
 
 function Pagination({ page, totalPages, onChange }) {
-  // Intelligently generate page buttons for large datasets
+  if (totalPages <= 1) return null;
+
   const getPageNumbers = () => {
     if (totalPages <= 7) {
-      // Show all pages if less than or equal to 7
       return Array.from({ length: totalPages }, (_, i) => i + 1);
     }
 
-    const pages = [];
-    const leftSiblings = Math.max(1, page - 2);
-    const rightSiblings = Math.min(totalPages, page + 2);
+    const pages = [1];
+    const left = Math.max(2, page - 1);
+    const right = Math.min(totalPages - 1, page + 1);
 
-    // Always show first page
-    pages.push(1);
-
-    // Add left ellipsis if needed
-    if (leftSiblings > 2) {
-      pages.push('...');
-    }
-
-    // Add left sibling pages
-    for (let i = leftSiblings; i < page; i++) {
+    if (left > 2) pages.push('ellipsis-left');
+    for (let i = left; i <= right; i += 1) {
       pages.push(i);
     }
+    if (right < totalPages - 1) pages.push('ellipsis-right');
+    pages.push(totalPages);
 
-    // Add current page
-    pages.push(page);
-
-    // Add right sibling pages
-    for (let i = page + 1; i <= rightSiblings; i++) {
-      pages.push(i);
-    }
-
-    // Add right ellipsis if needed
-    if (rightSiblings < totalPages - 1) {
-      pages.push('...');
-    }
-
-    // Always show last page
-    if (!pages.includes(totalPages)) {
-      pages.push(totalPages);
-    }
-
-    // Deduplicate while preserving order to avoid duplicate React keys
-    const deduped = [];
-    const seen = new Set();
-    for (const item of pages) {
-      if (!seen.has(item)) {
-        seen.add(item);
-        deduped.push(item);
-      }
-    }
-
-    return deduped;
+    return pages;
   };
 
-  const pageNumbers = getPageNumbers();
-
   return (
-    <div className="pagination">
-      <button 
-        className="page prev" 
+    <nav className="pagination" aria-label="Pagination">
+      <button
+        type="button"
+        className="pagination__btn pagination__nav"
         onClick={() => onChange(Math.max(1, page - 1))}
-        disabled={page === 1}
+        disabled={page <= 1}
       >
         ← Prev
       </button>
 
-      {pageNumbers.map((p, i) => {
-        if (p === '...') {
-          return <span key={`ellipsis-${i}`} className="ellipsis">...</span>;
-        }
-        return (
-          <button 
-            key={p} 
-            className={p === page ? 'page active' : 'page'} 
-            onClick={() => onChange(p)}
-          >
-            {p}
-          </button>
-        );
-      })}
+      <div className="pagination__pages">
+        {getPageNumbers().map((item) =>
+          typeof item === 'string' ? (
+            <span key={item} className="pagination__ellipsis">
+              …
+            </span>
+          ) : (
+            <button
+              key={item}
+              type="button"
+              className={`pagination__btn ${item === page ? 'is-active' : ''}`}
+              onClick={() => onChange(item)}
+              aria-current={item === page ? 'page' : undefined}
+            >
+              {item}
+            </button>
+          )
+        )}
+      </div>
 
-      <button 
-        className="page next" 
+      <button
+        type="button"
+        className="pagination__btn pagination__nav"
         onClick={() => onChange(Math.min(totalPages, page + 1))}
-        disabled={page === totalPages}
+        disabled={page >= totalPages}
       >
         Next →
       </button>
-    </div>
+    </nav>
   );
 }
 

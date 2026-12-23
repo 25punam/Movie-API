@@ -1,46 +1,52 @@
-.error-container {
-  background: rgba(231, 76, 60, 0.1);
-  border: 2px solid #e74c3c;
-  border-radius: 12px;
-  padding: 1.5rem;
-  margin-bottom: 2rem;
+.error-card {
+  text-align: center;
+  padding: 56px 24px;
+  border-radius: var(--radius-lg);
+  background: rgba(229, 9, 20, 0.08);
+  border: 1px solid rgba(229, 9, 20, 0.28);
+}
+
+.error-card__icon {
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 14px;
+  border-radius: 50%;
+  background: rgba(229, 9, 20, 0.16);
+  color: #ff6b72;
   display: flex;
-  gap: 1rem;
-  align-items: flex-start;
+  align-items: center;
+  justify-content: center;
 }
 
-.error-icon {
-  font-size: 2rem;
-  flex-shrink: 0;
+.error-card__icon svg {
+  width: 26px;
+  height: 26px;
 }
 
-.error-content {
-  color: white;
+.error-card h3 {
+  font-size: 1.15rem;
+  font-weight: 700;
+  margin-bottom: 6px;
 }
 
-.error-content h3 {
-  margin: 0 0 0.5rem 0;
-  font-size: 1.1rem;
+.error-card p {
+  max-width: 480px;
+  margin: 0 auto 20px;
+  color: #cbd5e1;
+  font-size: 0.92rem;
+}
+
+.error-card__retry {
+  padding: 9px 22px;
+  border-radius: 999px;
+  border: none;
+  background: var(--accent-red);
   color: #fff;
+  font-size: 0.9rem;
+  font-weight: 700;
+  transition: background-color var(--transition);
 }
 
-.error-content p {
-  margin: 0;
-  font-size: 0.95rem;
-  line-height: 1.5;
-  word-break: break-word;
-}
-
-@media (max-width: 768px) {
-  .error-container {
-    padding: 1rem;
-  }
-
-  .error-icon {
-    font-size: 1.5rem;
-  }
-
-  .error-content h3 {
-    font-size: 1rem;
-  }
+.error-card__retry:hover {
+  background: var(--accent-red-hover);
 }

@@ -1,0 +1,37 @@
+# Version control & secrets
+.git
+.gitignore
+.env
+*.env
+!.env.example
+
+# Python / virtualenv
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# Frontend (runs separately)
+frontend/
+node_modules/
+package-lock.json
+
+# Runtime artifacts
+celerybeat-schedule*
+media/
+staticfiles/
+*.log
+
+# Editor & docs
+.vscode/
+.idea/
+.sixth/
+README.md
+
+# Accidental nested copy
+movie_api/movie_api/
+movie_api/movies/
+movie_api/venv/

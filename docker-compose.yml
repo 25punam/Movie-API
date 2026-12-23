@@ -1,81 +1,99 @@
-version: "3.9"
-
 services:
   web:
     build: .
     container_name: movie_api_web
     command: python manage.py runserver 0.0.0.0:8000
+    # For production, remove the command override above to use Gunicorn from Dockerfile.
     ports:
       - "8000:8000"
     volumes:
       - .:/app
     env_file:
       - .env
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
-    restart: always
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/api/health/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+    restart: unless-stopped
 
   db:
     image: postgres:15
-    platform: linux/amd64
     container_name: postgres_db
     volumes:
       - postgres_db:/var/lib/postgresql/data
     ports:
       - "5432:5432"
     environment:
-      POSTGRES_DB: ${DB_NAME}
-      POSTGRES_USER: ${DB_USER}
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME:-Movies}
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-Movies}"]
       interval: 10s
+      timeout: 5s
       retries: 5
-      start_period: 30s
-      timeout: 10s
-    restart: always
+      start_period: 20s
+    restart: unless-stopped
 
   redis:
-    image: redis:7
+    image: redis:7-alpine
     container_name: redis_cache
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
     ports:
       - "6379:6379"
-    restart: always
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
+    restart: unless-stopped
 
   redis-commander:
-    image: rediscommander/redis-commander
+    image: rediscommander/redis-commander:latest
     container_name: redis_ui
     ports:
       - "8081:8081"
     environment:
-      - REDIS_HOSTS=local:redis:6379
+      REDIS_HOSTS: local:redis:6379
     depends_on:
       redis:
         condition: service_healthy
-    restart: always
+    restart: unless-stopped
 
   celery_worker:
     build: .
     container_name: celery_worker
-    command: celery -A movie_api worker -l info
+    command: celery -A movie_api worker -l info --concurrency=2
+    stop_grace_period: 30s
     volumes:
       - .:/app
     env_file:
       - .env
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
-    restart: always
+    restart: unless-stopped
 
   celery_beat:
     build: .
@@ -85,12 +103,18 @@ services:
       - .:/app
     env_file:
       - .env
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
-    restart: always
+    restart: unless-stopped
 
 volumes:
   postgres_db:
+  redis_data:

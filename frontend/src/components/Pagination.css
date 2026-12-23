@@ -1,77 +1,50 @@
 .pagination {
   display: flex;
-  gap: 0.4rem;
-  justify-content: center;
   align-items: center;
-  margin: 2rem 0 3rem 0;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 36px;
   flex-wrap: wrap;
-  padding: 1rem;
 }
 
-.page {
-  border: 1px solid #ddd;
-  background: white;
-  color: #333;
-  padding: 0.5rem 0.75rem;
-  border-radius: 5px;
-  cursor: pointer;
-  font-weight: 500;
-  font-size: 0.95rem;
-  transition: all 0.2s ease;
-  min-width: 2.5rem;
-  text-align: center;
+.pagination__pages {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
-.page:hover:not(:disabled) {
-  background: #f5f5f5;
-  border-color: #ff6b35;
-  transform: translateY(-1px);
+.pagination__btn {
+  min-width: 40px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 0.88rem;
+  font-weight: 600;
+  transition: all var(--transition);
 }
 
-.page:disabled {
-  opacity: 0.5;
+.pagination__btn:hover:not(:disabled) {
+  border-color: var(--border-hover);
+  color: var(--text-primary);
+  background: var(--bg-elevated);
+}
+
+.pagination__btn.is-active {
+  background: var(--accent-red);
+  border-color: var(--accent-red);
+  color: #fff;
+}
+
+.pagination__btn:disabled {
+  opacity: 0.35;
   cursor: not-allowed;
 }
 
-.page.prev,
-.page.next {
-  min-width: 3.5rem;
-  font-weight: 600;
-}
-
-.page.active {
-  background: #ff6b35;
-  color: white;
-  border-color: #ff6b35;
-  font-weight: 600;
-}
-
-.ellipsis {
-  padding: 0.5rem 0.3rem;
-  color: #666;
-  font-weight: 500;
-}
-
-@media (max-width: 600px) {
-  .pagination {
-    gap: 0.25rem;
-    margin: 1.5rem 0 2rem 0;
-  }
-
-  .page {
-    padding: 0.4rem 0.6rem;
-    font-size: 0.9rem;
-    min-width: auto;
-  }
-
-  .page.prev,
-  .page.next {
-    min-width: auto;
-    font-size: 0.85rem;
-  }
-
-  .ellipsis {
-    padding: 0.4rem 0.2rem;
-    font-size: 0.9rem;
-  }
+.pagination__ellipsis {
+  color: var(--text-muted);
+  padding: 0 6px;
+  font-weight: 700;
 }
