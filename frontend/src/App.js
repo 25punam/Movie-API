@@ -17,7 +17,10 @@ import {
 } from './utils/movieHelpers';
 import './App.css';
 
-const PUBLIC_BASE = process.env.PUBLIC_URL || '';
+const API_BASE_URL = (process.env.REACT_APP_API_BASE_URL || 'http://localhost:8000').replace(
+  /\/+$/,
+  ''
+);
 const PAGE_SIZE = 20;
 
 const DEFAULT_FILTERS = {
@@ -28,38 +31,6 @@ const DEFAULT_FILTERS = {
   release_year: '',
   sort: 'popularity',
 };
-
-function compareMovies(a, b, sortKey) {
-  switch (sortKey) {
-    case 'rating':
-      return (
-        (b.vote_average || 0) - (a.vote_average || 0) ||
-        (b.vote_count || 0) - (a.vote_count || 0) ||
-        (b.popularity || 0) - (a.popularity || 0)
-      );
-    case 'release_date': {
-      const da = a.release_date || '';
-      const db = b.release_date || '';
-      return db.localeCompare(da) || (b.popularity || 0) - (a.popularity || 0);
-    }
-    case 'oldest': {
-      const da = a.release_date || '9999-99-99';
-      const db = b.release_date || '9999-99-99';
-      return da.localeCompare(db) || (b.popularity || 0) - (a.popularity || 0);
-    }
-    case 'title':
-      return (
-        (a.title || '').localeCompare(b.title || '') ||
-        (b.popularity || 0) - (a.popularity || 0)
-      );
-    case 'popularity':
-    default:
-      return (
-        (b.popularity || 0) - (a.popularity || 0) ||
-        (b.vote_average || 0) - (a.vote_average || 0)
-      );
-  }
-}
 
 function App() {
   const [movies, setMovies] = useState([]);
@@ -76,13 +47,13 @@ function App() {
   const [isFilterOpen, setIsFilterOpen] = useState(false);
 
   const resultsRef = useRef(null);
-  const allMoviesRef = useRef(null);
+  const abortRef = useRef(null);
 
-  // Load static genre list once on mount.
+  // Fetch full genre list once so filter chips stay complete across queries.
   useEffect(() => {
     let active = true;
     axios
-      .get(`${PUBLIC_BASE}/genres.json`, { timeout: 8000 })
+      .get(`${API_BASE_URL}/api/genres/`, { timeout: 8000 })
       .then((res) => {
         const list = res.data?.genres;
         if (active && Array.isArray(list) && list.length > 0) {
@@ -97,99 +68,103 @@ function App() {
     };
   }, []);
 
-  // Debounce navbar search input before updating active filters.
+  // Debounce navbar search input before triggering API request.
   useEffect(() => {
     const trimmed = searchInput.trim();
     if (trimmed === filters.q) return undefined;
     const timer = setTimeout(() => {
       setFilters((prev) => ({ ...prev, q: trimmed }));
       setPage(1);
-    }, 250);
+    }, 350);
     return () => clearTimeout(timer);
   }, [searchInput, filters.q]);
 
-  const applyFilters = useCallback((sourceList, activeFilters, pageNum) => {
-    const query = (activeFilters.q || '').trim().toLowerCase();
-    const minRating = activeFilters.min_rating ? Number(activeFilters.min_rating) : null;
-    const releaseYear = activeFilters.release_year ? String(activeFilters.release_year) : '';
-    const lang = activeFilters.language || '';
-    const requiredGenres = activeFilters.genreIds || [];
+  const fetchMovies = useCallback(async (activeFilters, pageNum) => {
+    if (abortRef.current) {
+      abortRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
 
-    const filtered = sourceList.filter((movie) => {
-      if (query) {
-        const haystack = `${movie.title || ''} ${movie.original_title || ''} ${movie.overview || ''}`.toLowerCase();
-        if (!haystack.includes(query)) return false;
+    setLoading(true);
+    setError(null);
+
+    try {
+      const params = {
+        page: pageNum,
+        limit: PAGE_SIZE,
+        sort: activeFilters.sort || 'popularity',
+      };
+      if (activeFilters.q) params.q = activeFilters.q;
+      if (activeFilters.language) params.language = activeFilters.language;
+      if (activeFilters.genreIds.length > 0) {
+        params.genre = activeFilters.genreIds.join(',');
       }
-      if (lang && movie.original_language !== lang) return false;
-      if (releaseYear && !(movie.release_date || '').startsWith(releaseYear)) return false;
-      if (minRating !== null && !Number.isNaN(minRating) && (movie.vote_average || 0) < minRating) {
-        return false;
+      if (activeFilters.min_rating) params.min_rating = activeFilters.min_rating;
+      if (activeFilters.release_year) params.release_year = activeFilters.release_year;
+
+      const response = await axios.get(`${API_BASE_URL}/api/search/`, {
+        params,
+        timeout: 12000,
+        signal: controller.signal,
+      });
+
+      const data = response.data || {};
+      const list = Array.isArray(data.movies) ? data.movies : [];
+      const total = Number(data.total_count ?? list.length);
+      const computedPages = Number(
+        data.total_pages ?? Math.max(1, Math.ceil(total / PAGE_SIZE))
+      );
+
+      setMovies(list);
+      setTotalCount(total);
+      setTotalPages(Math.max(1, computedPages));
+
+      const isDefaultBrowse =
+        !activeFilters.q &&
+        !activeFilters.language &&
+        activeFilters.genreIds.length === 0 &&
+        !activeFilters.min_rating &&
+        !activeFilters.release_year &&
+        pageNum === 1;
+
+      if (isDefaultBrowse && list.length > 0) {
+        setFeaturedMovies(list.slice(0, 5));
       }
-      if (requiredGenres.length > 0) {
-        const movieGenreIds = (movie.genres || []).map((g) => g.genre_id);
-        if (!requiredGenres.every((gid) => movieGenreIds.includes(gid))) return false;
+    } catch (err) {
+      if (axios.isCancel(err) || err.code === 'ERR_CANCELED') {
+        return;
       }
-      return true;
-    });
-
-    filtered.sort((a, b) => compareMovies(a, b, activeFilters.sort || 'popularity'));
-
-    const total = filtered.length;
-    const computedPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-    const start = (pageNum - 1) * PAGE_SIZE;
-    const pageSlice = filtered.slice(start, start + PAGE_SIZE);
-
-    setMovies(pageSlice);
-    setTotalCount(total);
-    setTotalPages(computedPages);
-
-    const isDefaultBrowse =
-      !activeFilters.q &&
-      !activeFilters.language &&
-      requiredGenres.length === 0 &&
-      !activeFilters.min_rating &&
-      !activeFilters.release_year &&
-      pageNum === 1;
-
-    if (isDefaultBrowse && pageSlice.length > 0) {
-      setFeaturedMovies(pageSlice.slice(0, 5));
+      if (err.code === 'ECONNABORTED') {
+        setError('Request timed out while contacting the API. Please try again.');
+      } else if (err.message === 'Network Error') {
+        setError(
+          `Cannot reach the backend API at ${API_BASE_URL}. Make sure Django is running and CORS is enabled.`
+        );
+      } else if (err.response) {
+        setError(
+          err.response.data?.detail || `Server responded with status ${err.response.status}.`
+        );
+      } else {
+        setError(err.message || 'An unexpected error occurred.');
+      }
+      setMovies([]);
+      setTotalCount(0);
+      setTotalPages(1);
+    } finally {
+      if (abortRef.current === controller) {
+        setLoading(false);
+      }
     }
   }, []);
 
-  const fetchMovies = useCallback(
-    async (activeFilters, pageNum) => {
-      setError(null);
-
-      if (allMoviesRef.current) {
-        applyFilters(allMoviesRef.current, activeFilters, pageNum);
-        setLoading(false);
-        return;
-      }
-
-      setLoading(true);
-      try {
-        const response = await axios.get(`${PUBLIC_BASE}/movies.json`, {
-          timeout: 20000,
-        });
-        const list = Array.isArray(response.data?.movies) ? response.data.movies : [];
-        allMoviesRef.current = list;
-        applyFilters(list, activeFilters, pageNum);
-      } catch (err) {
-        setError(
-          err.message || 'Unable to load the movie catalog. Please refresh and try again.'
-        );
-        setMovies([]);
-        setTotalCount(0);
-        setTotalPages(1);
-      } finally {
-        setLoading(false);
-      }
-    },
-    [applyFilters]
-  );
-
   useEffect(() => {
     fetchMovies(filters, page);
+    return () => {
+      if (abortRef.current) {
+        abortRef.current.abort();
+      }
+    };
   }, [fetchMovies, filters, page]);
 
   const handleFilterChange = (patch) => {
